@@ -207,6 +207,22 @@ pub fn foreground_tracks_jobs() -> bool {
     cfg!(unix)
 }
 
+/// Whether process group `pgid` still has a process in it. Where foreground
+/// does not track jobs there is no group to watch, so it always answers yes.
+pub fn group_alive(pgid: i32) -> bool {
+    #[cfg(unix)]
+    {
+        // Signal 0 only checks; EPERM still means a process is in the group.
+        let checked = unsafe { libc::killpg(pgid, 0) };
+        checked == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pgid;
+        true
+    }
+}
+
 /// Run before threads or runtime setup: a launchd launcher forks the core here.
 pub fn daemon_startup() -> bool {
     #[cfg(target_os = "macos")]

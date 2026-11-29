@@ -624,13 +624,16 @@ impl Core {
             };
             return Ok((outcome, key));
         }
-        // No status reports: a shell that gets the terminal back has stopped its job.
+        // No status reports: the job stopped when the group the key reached is gone, or when the terminal's first
+        // process has the terminal back. A shell started under `sh -c` keeps its jobs, and itself, in groups other
+        // than that first process's, so only the first test sees them stop.
+        let job_gone = || before > 0 && before != pid && !crate::platform::group_alive(before);
         let deadline = Instant::now() + timeout;
         loop {
             if !live(&self.lock()) {
                 return Ok((Interrupted::Exited, key));
             }
-            if before != pid && self.foreground(id).await == pid {
+            if job_gone() || (before != pid && self.foreground(id).await == pid) {
                 return Ok((Interrupted::Stopped, key));
             }
             if Instant::now() >= deadline {
