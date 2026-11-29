@@ -402,6 +402,21 @@ fn a_program_that_never_reads_its_input_stalls_nobody() {
 }
 
 #[test]
+fn interrupt_sees_a_job_stop_under_a_shell_that_sh_c_started() {
+    let s = session();
+    // The interactive shell runs its jobs in a group of its own, not the terminal's first process (sh). `; :` keeps
+    // sh from becoming that shell, as `exec` would.
+    let t = s.json(&["run", "--bg", "sh", "-c", "PS1='ready> ' sh -i; :"])["address"].as_str().unwrap().to_string();
+    shows(&s, &t, "ready>");
+    s.json(&["send", &t, "sleep 100"]);
+    wait_until("sleep in front", || s.json(&["get", &t])["foreground"]["name"] == "sleep");
+    let start = Instant::now();
+    let r = s.json(&["interrupt", &t, "--timeout", "5"]);
+    assert_eq!((r["outcome"].as_str(), r["key"].as_str()), (Some("stopped"), Some("ctrl+c")));
+    assert!(start.elapsed() < Duration::from_secs(2), "interrupt waited {:?} for a stopped job", start.elapsed());
+}
+
+#[test]
 fn keys_follow_the_programs_keyboard_modes() {
     let s = session();
     // One byte at a time: uutils od (Ubuntu 26.04) holds its output until EOF.
@@ -434,7 +449,7 @@ fn interrupt_reports_what_it_observed() {
     // No status reports: a shell that gets its prompt back has stopped its job.
     let shell = s.json(&["run", "--bg", "sh", "-i"])["address"].as_str().unwrap().to_string();
     s.json(&["send", &shell, "sleep 100"]);
-    std::thread::sleep(Duration::from_millis(300));
+    wait_until("sleep in front", || s.json(&["get", &shell])["foreground"]["name"] == "sleep");
     let r = interrupt(&shell);
     assert_eq!((r["outcome"].as_str(), r["key"].as_str()), (Some("stopped"), Some("ctrl+c")));
     let deaf = s.json(&["run", "--bg", "sh", "-c", "trap '' INT; echo deaf; while :; do sleep 0.1; done"])["address"]
