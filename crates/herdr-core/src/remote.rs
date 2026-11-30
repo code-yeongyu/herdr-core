@@ -874,7 +874,16 @@ pub fn route(core: &Core, method: &str, params: &Value) -> Result<Option<(To, Va
     let mut params = params.clone();
     let to = if matches!(
         method,
-        "terminal.run" | "machine.exec" | "file.read" | "file.write" | "file.edit" | "doc.get" | "doc.set"
+        "terminal.run"
+            | "machine.exec"
+            | "file.read"
+            | "file.write"
+            | "file.edit"
+            | "doc.get"
+            | "doc.set"
+            | "git."
+            | "grant."
+            | "file.search"
     ) || method.starts_with("git.")
         || method.starts_with("grant.")
     {

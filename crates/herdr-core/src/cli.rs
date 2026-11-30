@@ -850,7 +850,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("machine rm", "machine.rm"),
 ];
 /// Methods without a command: handshake, opaque document storage, the
-/// pieces of a put between cores, and git for apps' change panels.
+/// pieces of a put between cores, and app-facing methods (git, file search
+/// and watches, session restore).
 pub const API_ONLY: &[&str] = &[
     "hello",
     "doc.get",
@@ -872,6 +873,7 @@ pub const API_ONLY: &[&str] = &[
     "git.worktree.remove",
     "grant.get",
     "grant.set",
+    "file.search",
 ];
 
 #[cfg(test)]

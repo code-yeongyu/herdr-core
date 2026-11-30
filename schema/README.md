@@ -247,6 +247,17 @@ worktrees share them, and persist in `grants.json` in core state; a missing
 or broken file grants nothing. A grant is a policy that well-behaved clients
 meet, not an access boundary: see [security](../docs/security.md).
 
+## File search
+`file.search {query, folder, on?, limit?}` finds paths under `folder` whose
+path holds the query's letters in order, in any case, the way a palette
+filters: `srcmain` finds `src/app/main.rs`, and an empty query matches all.
+Each item is `{path, name, type}`, with `path` from the folder and `type` one
+of `dir`, `file` or `link` (links are not followed), in path order. At most
+`limit` items are given (default and cap 5,000); `limited: true` says more
+matched. Inside a git work tree the candidates are what `git ls-files` gives,
+tracked or untracked but not ignored, and their folders; elsewhere core walks
+the folder, looking at no more than 200,000 entries. This method is API-only,
+with no CLI verb.
 ## Status
 
 A terminal's status is whatever its program reported through OSC 7501, the
