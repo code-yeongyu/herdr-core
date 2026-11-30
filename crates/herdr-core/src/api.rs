@@ -616,8 +616,12 @@ async fn file_search(core: Ctx<'_>, p: FileSearchParams) -> Result<FileSearchRes
 
 async fn file_watch(core: Ctx<'_>, p: FileWatchParams) -> Result<FileWatchResult, RpcError> {
     crate::watch::watch(core, p, from_afar(core)).await
+}
+
 async fn file_unwatch(_: Ctx<'_>, p: FileUnwatchParams) -> Result<FileUnwatchResult, RpcError> {
     crate::watch::unwatch(p)
+}
+
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, RpcError> + Send + 'static) -> Result<T, RpcError> {
     tokio::task::spawn_blocking(f).await.map_err(|e| RpcError::internal(e.to_string()))?
 }

@@ -889,8 +889,6 @@ pub fn route(core: &Core, method: &str, params: &Value) -> Result<Option<(To, Va
             | "file.edit"
             | "doc.get"
             | "doc.set"
-            | "git."
-            | "grant."
             | "file.search"
             | "file.watch"
             | "file.unwatch"
