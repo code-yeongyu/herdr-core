@@ -5993,6 +5993,19 @@
               "null"
             ]
           }
+        },
+        {
+          "description": "File watches by id (repeatable, see file.watch). Naming narrows like documents.",
+          "name": "watches",
+          "required": false,
+          "schema": {
+            "default": [],
+            "description": "File watches by id (repeatable, see file.watch). Naming narrows like documents.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
         }
       ],
       "result": {

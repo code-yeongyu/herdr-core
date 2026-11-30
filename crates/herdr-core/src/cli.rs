@@ -874,6 +874,8 @@ pub const API_ONLY: &[&str] = &[
     "grant.get",
     "grant.set",
     "file.search",
+    "file.watch",
+    "file.unwatch",
 ];
 
 #[cfg(test)]

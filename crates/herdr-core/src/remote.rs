@@ -568,6 +568,14 @@ fn mirror_event(core: &Core, m: &Machine, p: Value) {
     let p = localize_in(core, &st, &name, &[], p);
     let (kind, address, data) =
         (p["type"].as_str().unwrap_or_default(), p["terminal"].as_str().unwrap_or_default(), p["data"].clone());
+    if kind == "file" {
+        // Only this machine's own watches, as for documents.
+        if p.get("machine").is_none() {
+            let watch = data["watch"].as_str().unwrap_or_default().to_string();
+            core.file_event(&mut st, &watch, data, Some(&name));
+        }
+        return;
+    }
     if kind == "doc" {
         // Only this machine, not docs it in turn watches on a third core.
         if p.get("machine").is_none() {
@@ -884,6 +892,8 @@ pub fn route(core: &Core, method: &str, params: &Value) -> Result<Option<(To, Va
             | "git."
             | "grant."
             | "file.search"
+            | "file.watch"
+            | "file.unwatch"
     ) || method.starts_with("git.")
         || method.starts_with("grant.")
     {

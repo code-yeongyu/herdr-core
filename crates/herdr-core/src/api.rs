@@ -8,6 +8,7 @@ use crate::runtime::{Core, now_ms};
 use crate::search::{FileSearchParams, FileSearchResult};
 use crate::terminals::{NewTerminal, Public, Terminal};
 use crate::wait::{WaitResult, WaitSpec};
+use crate::watch::{FileUnwatchParams, FileUnwatchResult, FileWatchParams, FileWatchResult};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -153,6 +154,12 @@ methods! { Ctx<'_>;
     "file.search" => file_search, FileSearchParams => FileSearchResult,
         "Find paths under a folder here or on a machine (`on`) that hold the query's letters in order, any case: files, folders and links, at most 5,000 in path order. Inside a git work tree, what git ignores is skipped.",
         errors ["invalid_params", "not_found", "machine_unknown", "unavailable", "needs_update"];
+    "file.watch" => file_watch, FileWatchParams => FileWatchResult,
+        "Look at a folder or file here or on a machine (`on`) every second: subscribers get a `file` event naming the paths that were added, changed or removed (at most 5,000 entries, not inside .git). The same path watched twice is one watch held twice.",
+        errors ["not_found", "unavailable", "machine_unknown", "needs_update"];
+    "file.unwatch" => file_unwatch, FileUnwatchParams => FileUnwatchResult,
+        "Let go of a watch; it stops once every file.watch on its path has been let go.",
+        errors ["not_found", "machine_unknown", "unavailable", "needs_update"];
     "doc.get" => doc_get, DocGetParams => DocGetResult,
         "Read an opaque JSON document and its version (zero when never written). Optional on selects another machine.",
         errors ["invalid_params", "machine_unknown", "unavailable", "needs_update"];
@@ -599,6 +606,10 @@ async fn file_search(core: Ctx<'_>, p: FileSearchParams) -> Result<FileSearchRes
     crate::search::search(core, p, from_afar(core)).await
 }
 
+async fn file_watch(core: Ctx<'_>, p: FileWatchParams) -> Result<FileWatchResult, RpcError> {
+    crate::watch::watch(core, p, from_afar(core)).await
+async fn file_unwatch(_: Ctx<'_>, p: FileUnwatchParams) -> Result<FileUnwatchResult, RpcError> {
+    crate::watch::unwatch(p)
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, RpcError> + Send + 'static) -> Result<T, RpcError> {
     tokio::task::spawn_blocking(f).await.map_err(|e| RpcError::internal(e.to_string()))?
 }
@@ -635,7 +646,14 @@ async fn events_subscribe(core: Ctx<'_>, p: SubscribeParams) -> Result<Subscribe
     };
     let terminal = p.terminal.as_deref().map(address).transpose()?;
     let children_of = p.children_of.as_deref().map(address).transpose()?;
-    let filter = Filter { terminal, children_of, labels: labels(&p.labels), docs: p.docs, here_only: from_afar(core) };
+    let filter = Filter {
+        terminal,
+        children_of,
+        labels: labels(&p.labels),
+        docs: p.docs,
+        watches: p.watches,
+        here_only: from_afar(core),
+    };
     let (sink, channel) = match (core.conn, core.plain) {
         (Some(conn), _) => {
             let channel = conn.new_channel();
