@@ -876,6 +876,8 @@ pub const API_ONLY: &[&str] = &[
     "file.search",
     "file.watch",
     "file.unwatch",
+    "terminal.snapshots",
+    "terminal.restore",
 ];
 
 #[cfg(test)]
