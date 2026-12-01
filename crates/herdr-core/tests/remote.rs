@@ -29,8 +29,9 @@ fn recording_ssh(local: &Session, remote: &Session) -> (String, std::path::PathB
     std::fs::write(
         &ssh,
         format!(
-            "#!/bin/sh\necho $$ > {}\nexec env -i HOME={r} PATH=/usr/bin:/bin HC_SESSION=test \\
+            "#!/bin/sh\n[ -e {} ] && exit 255\necho $$ > {}\nexec env -i HOME={r} PATH=/usr/bin:/bin HC_SESSION=test \\
          XDG_RUNTIME_DIR={r}/run XDG_STATE_HOME={r}/state XDG_CONFIG_HOME={r}/config {BIN} connect\n",
+            local.root.join("down").display(),
             line_pid.display(),
         ),
     )
@@ -588,7 +589,7 @@ fn next_params(conn: &mut Conn, pick: impl Fn(&Value) -> bool) -> Value {
 
 #[test]
 fn events_cover_terminals_on_other_machines() {
-    let (_rohan, s) = with_rohan();
+    let (rohan, s) = with_rohan();
     let mut all = s.connect();
     all.call(1, "events.subscribe", json!({}));
     let t = run(&s, &["--on", "rohan", "sh", "-c", &script(&s, "r state=working; w go; r state=idle; sleep 100")]);
@@ -605,6 +606,9 @@ fn events_cover_terminals_on_other_machines() {
     let snap = one.call(1, "events.subscribe", json!({"terminal": t}));
     let terminals = snap["result"]["terminals"].as_array().unwrap().clone();
     assert_eq!((terminals.len(), &terminals[0]["status"]["state"]), (1, &json!("idle")), "{snap}");
+    let remote_time = get(&rohan, t.split_once('/').unwrap().1)["status_ms"].clone();
+    assert!(remote_time.is_u64(), "{remote_time}");
+    assert_eq!(terminals[0]["status_ms"], remote_time, "snapshot must use the machine's status timestamp");
     s.json(&["kill", &t]);
     next_params(&mut one, |e| e["type"] == "finished" && e["terminal"] == t.as_str());
 }
@@ -678,12 +682,12 @@ fn remote_observer_receives_grid_and_paint_including_after_reconnect() {
     let (rohan, s) = with_rohan();
     let t = run(&s, &["--on", "rohan", "sh", "-c", "echo retained; exec sleep 100"]);
     wait_until("retained", || text(&rohan, "t1").contains("retained"));
-    let _leader = Viewer::attach(&rohan, "t1", 80, 24, json!({}));
-    let mut observer = Viewer::attach(&s, &t, 40, 10, json!({"observe": true, "resize_notifications": true}));
-    let mut check = |cols: u16, rows: u16| {
+    let mut leader = Viewer::attach(&rohan, "t1", 12, 24, json!({}));
+    let mut observer = Viewer::attach(&s, &t, 11, 10, json!({"observe": true, "resize_notifications": true}));
+    let check = |observer: &mut Viewer, cols: u16, rows: u16| {
         let mut frames: Vec<_> = observer.conn.stash.drain(..).collect();
         let until = std::time::Instant::now() + Duration::from_secs(5);
-        let mut screen = ghostty_vt::Terminal::new(cols, rows, 1 << 20);
+        observer.screen = ghostty_vt::Terminal::new(cols, rows, 1 << 20);
         let mut sized = false;
         loop {
             for (ch, kind, payload) in frames.drain(..) {
@@ -694,10 +698,10 @@ fn remote_observer_receives_grid_and_paint_including_after_reconnect() {
                     assert_eq!(payload, [cols.to_le_bytes(), rows.to_le_bytes()].concat());
                     sized = true;
                 } else if kind == wire::DATA && sized {
-                    screen.write(&payload);
+                    observer.screen.write(&payload);
                 }
             }
-            if sized && screen.plain_text().contains("retained") {
+            if sized && observer.text().contains("retained") {
                 break;
             }
             assert!(std::time::Instant::now() < until, "missing remote grid or paint");
@@ -706,15 +710,18 @@ fn remote_observer_receives_grid_and_paint_including_after_reconnect() {
             }
         }
     };
-    check(80, 24);
+    check(&mut observer, 12, 24);
+    leader.conn.send(leader.channel, wire::RESIZE, &[80, 0, 24, 0]);
+    check(&mut observer, 80, 24);
     std::fs::write(s.root.join("down"), "").unwrap();
     rohan.json(&["server", "restart"]);
     wait_until("remote disconnected", || s.json(&["machine", "ls"])["machines"][0]["state"] == "unreachable");
+    observer.shows("[line to rohan lost; reconnecting...]");
     let mut leader = Viewer::attach(&rohan, "t1", 90, 30, json!({}));
     std::fs::remove_file(s.root.join("down")).unwrap();
-    check(90, 30);
+    check(&mut observer, 90, 30);
     leader.conn.send(leader.channel, wire::RESIZE, &[100, 0, 40, 0]);
-    check(100, 40);
+    check(&mut observer, 100, 40);
 }
 
 #[test]
@@ -725,6 +732,64 @@ fn a_viewer_there_keeps_up_past_one_window_of_output() {
     v.typed(b"go\r");
     v.shows("all-done");
     assert!(v.received > herdr_core::wire::WINDOW, "more than a stream starts with");
+}
+
+#[test]
+fn reconnect_preserves_a_viewers_scrollback() {
+    let (rohan, s) = with_rohan();
+    let script = r"echo ready; read l; printf '\033[2J\033[Htop-row\nsecond-row\nthird-row\nfourth-row\nbottom-row'; exec sleep 100";
+    let t = run(&s, &["--on", "rohan", "sh", "-c", script]);
+    let mut viewer = Viewer::attach(&s, &t, 12, 5, json!({}));
+    viewer.shows("ready");
+    viewer.typed(b"start\r");
+    viewer.shows("bottom-row");
+    let before = viewer.text();
+    assert_eq!(before.matches("top-row").count(), 1, "{before:?}");
+
+    let down = s.root.join("down");
+    std::fs::write(&down, "").unwrap();
+    rohan.hc(&["server", "restart"]);
+    wait_until("rohan unreachable", || s.json(&["machine", "ls"])["machines"][0]["state"] == "unreachable");
+    viewer.shows("[line lost]");
+    assert_eq!(viewer.text(), before.replace("bottom-row", "[line lost]"));
+    let notice_end = viewer.raw.len();
+
+    std::fs::remove_file(down).unwrap();
+    viewer.until("the screen replays", |v| String::from_utf8_lossy(&v.raw[notice_end..]).contains("bottom-row"));
+    let after = viewer.text();
+    eprintln!("Before reconnect: {before:?}\nAfter reconnect: {after:?}");
+    assert_eq!(after, before, "the reconnect must not add the old screen or notice to history");
+}
+
+#[test]
+fn a_relayed_viewer_counting_positions_resumes_exactly_after_a_dropped_line() {
+    let rohan = Session::new();
+    let mut s = Session::new();
+    let (ssh, line_pid) = recording_ssh(&s, &rohan);
+    s.env.push(("HC_SSH".into(), ssh));
+    s.env.push(("HC_RECONNECT_MS".into(), "200".into()));
+    s.json(&["machine", "add", "rohan"]);
+    let t = run(&rohan, &["sh", "-c", &script(&rohan, "printf ready; w go; seq 1 3000; printf done; w end")]);
+    let observe = json!({"observe": true, "positions": true});
+    let mut live = Viewer::attach(&rohan, &t, 80, 24, observe.clone());
+    let mut v = Viewer::attach(&s, &format!("rohan/{t}"), 80, 24, observe);
+    assert_eq!(v.reply["result"]["positions"], true, "{}", v.reply);
+    live.shows("ready");
+    v.shows("ready");
+
+    std::fs::write(s.root.join("down"), "").unwrap();
+    let line: i32 = std::fs::read_to_string(&line_pid).unwrap().trim().parse().unwrap();
+    assert_eq!(unsafe { libc::kill(line, libc::SIGKILL) }, 0); // the line drops; both cores keep running
+    wait_until("rohan unreachable", || s.json(&["machine", "ls"])["machines"][0]["state"] == "unreachable");
+    touch(&rohan, "go");
+    live.shows("done");
+    std::fs::remove_file(s.root.join("down")).unwrap();
+    v.until("the position after what it missed", |v| v.positions.len() == 2);
+    assert_eq!(v.position(), live.position());
+    assert!(!String::from_utf8_lossy(&v.raw).contains("lost"), "no notice inside counted output");
+    let (resumed_at, _, offset) = v.positions[1];
+    assert_eq!(offset, v.positions[0].2 + (resumed_at - v.positions[0].0) as u64, "bytes, not a repaint");
+    assert_eq!(v.text(), live.text());
 }
 
 #[test]
